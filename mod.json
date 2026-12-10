@@ -1,0 +1,66 @@
+{
+    "geode": "6.1.0",
+    "gd": {
+        "win": "2.2091",
+        "android": "2.2091"
+    },
+    "version": "v1.0.0",
+    "id": "com.vinz.trajpath",
+    "name": "TrajPath",
+    "developer": "vinz",
+    "description": "Trajectory + Pathfinder + Macro recorder/player buat GD. Dioptimasi ringan buat HP kentang, fix bug death gak kerekam.",
+    "repository": "https://github.com/vinz/TrajPath",
+    "tags": [
+        "cheat",
+        "utility",
+        "gameplay",
+        "bot"
+    ],
+    "settings": {
+        "trajectory-enabled": {
+            "name": "Trajectory",
+            "description": "Nyalain garis trajectory (jalur jump vs no-jump)",
+            "type": "bool",
+            "default": false
+        },
+        "trajectory-performance-mode": {
+            "name": "Performance Mode (HP kentang)",
+            "description": "Trajectory lebih pendek & update lebih jarang. Nyalain ini kalau hp kamu lag.",
+            "type": "bool",
+            "default": true
+        },
+        "trajectory-length": {
+            "name": "Panjang Trajectory",
+            "description": "Jumlah step simulasi ke depan. Makin kecil makin ringan.",
+            "type": "int",
+            "default": 40,
+            "min": 10,
+            "max": 150
+        },
+        "trajectory-update-interval": {
+            "name": "Update Interval (frame)",
+            "description": "Trajectory dihitung ulang tiap N frame render. Makin besar makin ringan tapi makin 'patah'.",
+            "type": "int",
+            "default": 3,
+            "min": 1,
+            "max": 10
+        },
+        "pathfinder-enabled": {
+            "name": "Pathfinder (Auto Assist)",
+            "description": "Bot coba cari jalur aman otomatis dengan simulasi jangka pendek tiap step. Eksperimental, belum pasti tembus semua level.",
+            "type": "bool",
+            "default": false
+        },
+        "pathfinder-lookahead": {
+            "name": "Pathfinder Lookahead",
+            "description": "Seberapa jauh bot 'ngeliat' ke depan sebelum ambil keputusan.",
+            "type": "int",
+            "default": 25,
+            "min": 5,
+            "max": 80
+        }
+    },
+    "links": {
+        "source": "https://github.com/vinz/TrajPath"
+    }
+}
