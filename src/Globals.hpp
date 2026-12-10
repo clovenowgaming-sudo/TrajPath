@@ -67,6 +67,12 @@ namespace trajectory {
     // have died, so the simulation loop can stop early instead of running
     // all the way to the step limit for nothing.
     extern bool simulationEnded;
+
+    // Result of the most recent trajectory simulation: whether holding /
+    // releasing jump survives the whole lookahead window. Used to drive the
+    // "AMAN / BAHAYA" status display.
+    extern bool lastHoldSurvives;
+    extern bool lastReleaseSurvives;
 }
 
 }

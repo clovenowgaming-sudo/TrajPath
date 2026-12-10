@@ -6,8 +6,8 @@
 using namespace geode::prelude;
 
 class $modify(TPPauseLayer, PauseLayer) {
-    bool init() {
-        if (!PauseLayer::init()) return false;
+    bool init(bool unfocused) {
+        if (!PauseLayer::init(unfocused)) return false;
 
         auto menu = this->getChildByID("pause-menu");
         if (!menu) menu = this->getChildByType<CCMenu>(0);

@@ -52,10 +52,20 @@ namespace tp::macro {
 
     tp::MacroState state = tp::MacroState::None;
 
-    static std::filesystem::path macroDir() {
+    // Geode 6.x switched Mod::getSaveDir() (and most path-returning APIs)
+    // from std::filesystem::path to asp::fs::Path (see the v5->v6 migration
+    // guide). asp::fs::Path has its own safe, non-throwing .string(), so we
+    // just bounce through that whenever something (like GDReplayFormat,
+    // which is a standalone lib and only knows std::filesystem::path) needs
+    // the standard type.
+    static asp::fs::Path macroDir() {
         auto dir = Mod::get()->getSaveDir() / "macros";
         (void)file::createDirectoryAll(dir);
         return dir;
+    }
+
+    static std::filesystem::path toStdPath(asp::fs::Path const& p) {
+        return std::filesystem::path(p.string());
     }
 
     frame_t currentFrame() {
@@ -88,7 +98,7 @@ namespace tp::macro {
     }
 
     bool saveToFile(std::string const& name) {
-        auto path = macroDir() / (name + ".gdr2");
+        auto path = toStdPath(macroDir() / (name + ".gdr2"));
         auto res = replay.exportData(path);
         if (res.isErr()) {
             log::warn("TrajPath: gagal nyimpen macro: {}", res.unwrapErr());
@@ -98,7 +108,7 @@ namespace tp::macro {
     }
 
     bool loadFromFile(std::string const& name) {
-        auto path = macroDir() / (name + ".gdr2");
+        auto path = toStdPath(macroDir() / (name + ".gdr2"));
         auto res = Replay::importData(path);
         if (res.isErr()) {
             log::warn("TrajPath: gagal muat macro: {}", res.unwrapErr());
@@ -109,9 +119,15 @@ namespace tp::macro {
     }
 
     std::vector<std::string> listMacros() {
+        // Plain std::filesystem on a string we already own (built from
+        // asp::fs::Path::string(), which is always valid UTF-8) — this
+        // avoids needing the exact asp::fs::iterDir() entry API, which
+        // we can't verify against this exact SDK snapshot.
         std::vector<std::string> names;
-        if (!std::filesystem::exists(macroDir())) return names;
-        for (auto& entry : std::filesystem::directory_iterator(macroDir())) {
+        std::filesystem::path dir(macroDir().string());
+        std::error_code ec;
+        if (!std::filesystem::exists(dir, ec)) return names;
+        for (auto& entry : std::filesystem::directory_iterator(dir, ec)) {
             if (entry.path().extension() == ".gdr2") {
                 names.push_back(entry.path().stem().string());
             }

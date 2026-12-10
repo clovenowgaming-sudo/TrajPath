@@ -20,27 +20,44 @@ using namespace geode::prelude;
 // What this version does differently to stay at 60fps on low-end devices:
 //   1. Throttling: only recomputed every `trajectoryInterval` real frames
 //      (default 3, forced to >=4 in Performance Mode). The old trajectory
-//      line just stays on screen in between — invisible to the eye at
+//      line just stays on screen in between -- invisible to the eye at
 //      60fps, basically free performance.
 //   2. Shorter simulation length by default (40 steps, capped at 25 in
 //      Performance Mode) instead of 100.
 //   3. No oriented-box / hitbox polygon overlay drawn per step (that was
-//      2 extra drawPolygon calls per step in the old implementations) —
+//      2 extra drawPolygon calls per step in the old implementations) --
 //      only the path line itself.
 //   4. Ghosts are created once and reused (same as before) rather than
 //      reallocated.
+//
+// PREDIKSI "JUMP POSSIBLE / BAHAYA":
+//   Tiap ghost dicek apakah dia SELAMAT sampai akhir window simulasi, atau
+//   mati duluan (kena spike/hazard) sebelum itu. Hasilnya ditandai dengan:
+//     - titik di ujung garis: hijau = selamat, merah = diprediksi mati
+//     - label teks di atas layar: "TAHAN: aman/bahaya" & "LEPAS: aman/bahaya"
+//   Ini prediksi jangka pendek (sepanjang trajectory-length step), bukan
+//   jaminan buat seluruh sisa level.
 // ---------------------------------------------------------------------------
 
 namespace tp::trajectory {
     bool simulating = false;
     bool simulationEnded = false;
 
-    static void simulateGhost(GJBaseGameLayer* gjbgl, PlayerObject* ghost, CCDrawNode* node, bool holdJump) {
+    bool lastHoldSurvives = true;
+    bool lastReleaseSurvives = true;
+
+    // Returns true if the ghost survived the whole simulation window.
+    static bool simulateGhost(GJBaseGameLayer* gjbgl, PlayerObject* ghost, CCDrawNode* node, bool holdJump) {
         float delta = 1.f / 4.f;
         int steps = tp::settings().trajectoryLength;
 
         if (holdJump) ghost->pushButton(PlayerButton::Jump);
         else ghost->releaseButton(PlayerButton::Jump);
+
+        bool survived = true;
+        CCPoint lastPos = ghost->getPosition();
+
+        ccColor3B lineColor = holdJump ? ccColor3B{ 0, 255, 140 } : ccColor3B{ 255, 90, 90 };
 
         for (int i = 0; i < steps; i++) {
             CCPoint previous = ghost->getPosition();
@@ -55,6 +72,8 @@ namespace tp::trajectory {
             if (simulationEnded) {
                 ghost->updatePlayerScale();
                 simulationEnded = false;
+                survived = false;
+                lastPos = ghost->getPosition();
                 break;
             }
 
@@ -63,20 +82,25 @@ namespace tp::trajectory {
             ghost->updatePlayerScale();
 
             CCPoint current = ghost->getPosition();
+            lastPos = current;
 
-            node->drawSegment(
-                previous, current, 2.4f,
-                holdJump
-                    ? ccc4FFromccc3B({ 0, 255, 140 })
-                    : ccc4FFromccc3B({ 255, 90, 90 })
-            );
+            node->drawSegment(previous, current, 2.4f, ccc4FFromccc3B(lineColor));
         }
+
+        // Dot at the end of the predicted path: green = safe this far,
+        // red = this branch is predicted to die within the window.
+        node->drawDot(
+            lastPos, 4.2f,
+            survived ? ccc4FFromccc3B({ 120, 255, 170 }) : ccc4FFromccc3B({ 255, 60, 60 })
+        );
+
+        return survived;
     }
 
     void run(GJBaseGameLayer* gjbgl, PlayerObject* ghosts[2], CCDrawNode* node) {
         simulating = true;
-        simulateGhost(gjbgl, ghosts[0], node, false); // path kalau LEPAS jump (merah)
-        simulateGhost(gjbgl, ghosts[1], node, true);  // path kalau TAHAN jump (hijau)
+        lastReleaseSurvives = simulateGhost(gjbgl, ghosts[0], node, false); // LEPAS jump
+        lastHoldSurvives     = simulateGhost(gjbgl, ghosts[1], node, true);  // TAHAN jump
         simulating = false;
     }
 }
@@ -85,6 +109,7 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
     struct Fields {
         PlayerObject* ghosts[2] = { nullptr, nullptr };
         CCDrawNode* node = nullptr;
+        CCLabelBMFont* statusLabel = nullptr;
         int frameCounter = 0;
     };
 
@@ -116,6 +141,7 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
         auto& s = tp::settings();
         if (!s.trajectoryEnabled) {
             if (m_fields->node) m_fields->node->setVisible(false);
+            if (m_fields->statusLabel) m_fields->statusLabel->setVisible(false);
             return;
         }
 
@@ -135,12 +161,23 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
 
             this->m_objectLayer->addChild(m_fields->ghosts[0]);
             this->m_objectLayer->addChild(m_fields->ghosts[1]);
-            if (this->m_debugDrawNode && this->m_debugDrawNode->getParent()) {
-                this->m_debugDrawNode->getParent()->addChild(m_fields->node, 1402, 9821);
-            }
+            // Drawn directly on the game layer itself (not relying on
+            // m_debugDrawNode, which isn't confirmed to exist on this
+            // binding snapshot) at a high z-order so it renders on top of
+            // gameplay objects.
+            this->addChild(m_fields->node, 1000);
+
+            auto winSize = CCDirector::sharedDirector()->getWinSize();
+            m_fields->statusLabel = CCLabelBMFont::create("", "chatFont.fnt");
+            m_fields->statusLabel->setScale(0.55f);
+            m_fields->statusLabel->setAnchorPoint({ 0.5f, 1.f });
+            m_fields->statusLabel->setPosition({ winSize.width / 2.f, winSize.height - 8.f });
+            m_fields->statusLabel->setZOrder(1001);
+            this->addChild(m_fields->statusLabel, 1001);
         }
 
         m_fields->node->setVisible(true);
+        if (m_fields->statusLabel) m_fields->statusLabel->setVisible(true);
 
         // --- throttle: only resimulate every N real frames ---
         m_fields->frameCounter++;
@@ -168,10 +205,19 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
             tp::trajectory::run(this, m_fields->ghosts, m_fields->node);
         }
 #undef TP_COPY_PLAYER
+
+        if (m_fields->statusLabel) {
+            std::string text = fmt::format(
+                "TAHAN: {}   |   LEPAS: {}",
+                tp::trajectory::lastHoldSurvives ? "aman" : "BAHAYA",
+                tp::trajectory::lastReleaseSurvives ? "aman" : "BAHAYA"
+            );
+            m_fields->statusLabel->setString(text.c_str());
+        }
     }
 };
 
-// NOTE: the actual PlayLayer::destroyPlayer hook lives in Macro.cpp — it
+// NOTE: the actual PlayLayer::destroyPlayer hook lives in Macro.cpp -- it
 // needs to see every real death anyway (to fix the death-not-recorded bug),
 // so it also handles short-circuiting fake ghost deaths during trajectory /
 // pathfinder simulation via tp::trajectory::simulating /

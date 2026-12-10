@@ -1,11 +1,16 @@
 #include <Geode/Geode.hpp>
-#include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
-#include <Geode/ui/ScrollLayer.hpp>
 
 #include "Globals.hpp"
 
 using namespace geode::prelude;
+
+// NOTE: ini sengaja TIDAK pakai geode::Popup<...> -- di snapshot Geode 6.1.0
+// yang dipakai CI kamu, template itu gagal resolve sama sekali ("unknown
+// template name 'Popup'"), kemungkinan karena rework internal popup system
+// (lihat changelog "Use Geode's nodes in geode::Popup"). Daripada nebak-nebak
+// API popup yang lagi berubah, panel ini dibikin sebagai CCLayerColor polos
+// yang ditaruh langsung di scene -- jauh lebih stabil lintas versi Geode.
 
 namespace tp::macro {
     // Declared in Macro.cpp
@@ -18,28 +23,57 @@ namespace tp::macro {
     extern tp::MacroState state;
 }
 
-class TrajPathPopup : public geode::Popup<> {
+class TrajPathPanel : public CCLayerColor {
 protected:
     enum class Tab { Trajectory, Pathfinder, Macro };
     Tab m_tab = Tab::Trajectory;
 
+    CCNode* m_body = nullptr;
     CCNode* m_content = nullptr;
     CCLabelBMFont* m_status = nullptr;
     TextInput* m_nameInput = nullptr;
 
-    bool setup() override {
-        this->setTitle("TrajPath");
+    static constexpr float kWidth = 320.f;
+    static constexpr float kHeight = 260.f;
 
-        auto size = m_mainLayer->getContentSize();
+    bool init() {
+        if (!CCLayerColor::initWithColor({ 0, 0, 0, 180 })) return false;
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        this->setContentSize(winSize);
+        this->setTouchEnabled(true);
+        this->setZOrder(1000);
+
+        auto body = CCLayerColor::create({ 20, 20, 28, 235 }, kWidth, kHeight);
+        body->setPosition({
+            (winSize.width - kWidth) / 2.f,
+            (winSize.height - kHeight) / 2.f
+        });
+        this->addChild(body);
+        m_body = body;
+
+        auto title = CCLabelBMFont::create("TrajPath", "bigFont.fnt");
+        title->setScale(0.6f);
+        title->setPosition({ kWidth / 2, kHeight - 20 });
+        m_body->addChild(title);
+
+        auto closeSpr = CCSprite::createWithSpriteFrameName("GJ_closeBtn_001.png");
+        closeSpr->setScale(0.7f);
+        auto closeMenu = CCMenu::create();
+        auto closeBtn = CCMenuItemSpriteExtra::create(closeSpr, this, menu_selector(TrajPathPanel::onClosePressed));
+        closeBtn->setPosition({ 14, kHeight - 16 });
+        closeMenu->addChild(closeBtn);
+        closeMenu->setPosition({ 0, 0 });
+        m_body->addChild(closeMenu);
 
         auto tabMenu = CCMenu::create();
-        tabMenu->setPosition({ size.width / 2, size.height - 48 });
+        tabMenu->setPosition({ kWidth / 2, kHeight - 48 });
         tabMenu->setLayout(RowLayout::create()->setGap(8.f));
 
         auto makeTabBtn = [&](char const* text, Tab tab) {
             auto label = CCLabelBMFont::create(text, "bigFont.fnt");
-            label->setScale(0.45f);
-            auto btn = CCMenuItemSpriteExtra::create(label, this, menu_selector(TrajPathPopup::onTab));
+            label->setScale(0.4f);
+            auto btn = CCMenuItemSpriteExtra::create(label, this, menu_selector(TrajPathPanel::onTab));
             btn->setTag(static_cast<int>(tab));
             tabMenu->addChild(btn);
         };
@@ -48,10 +82,14 @@ protected:
         makeTabBtn("Macro", Tab::Macro);
 
         tabMenu->updateLayout();
-        m_mainLayer->addChild(tabMenu);
+        m_body->addChild(tabMenu);
 
         rebuildContent();
         return true;
+    }
+
+    void onClosePressed(CCObject*) {
+        this->closeAndDestroy();
     }
 
     void onTab(CCObject* sender) {
@@ -71,7 +109,7 @@ protected:
             case Tab::Macro:      m_content = buildMacroTab(); break;
         }
 
-        m_mainLayer->addChild(m_content);
+        m_body->addChild(m_content);
     }
 
     CCMenuItemToggler* makeToggle(CCMenu* menu, CCPoint pos, bool initial, SEL_MenuHandler sel) {
@@ -89,30 +127,29 @@ protected:
         auto menu = CCMenu::create();
         menu->setPosition({ 0, 0 });
 
-        auto size = m_mainLayer->getContentSize();
-        float cx = size.width / 2;
-        float top = size.height - 100;
+        float cx = kWidth / 2;
+        float top = kHeight - 90;
 
         auto label1 = CCLabelBMFont::create("Trajectory ON/OFF", "chatFont.fnt");
         label1->setPosition({ cx - 70, top });
         label1->setScale(0.6f);
         label1->setAnchorPoint({ 0, 0.5f });
         layer->addChild(label1);
-        makeToggle(menu, { cx + 90, top }, tp::settings().trajectoryEnabled, menu_selector(TrajPathPopup::onToggleTrajectory));
+        makeToggle(menu, { cx + 90, top }, tp::settings().trajectoryEnabled, menu_selector(TrajPathPanel::onToggleTrajectory));
 
         auto label2 = CCLabelBMFont::create("Performance Mode (HP kentang)", "chatFont.fnt");
         label2->setPosition({ cx - 70, top - 30 });
         label2->setScale(0.5f);
         label2->setAnchorPoint({ 0, 0.5f });
         layer->addChild(label2);
-        makeToggle(menu, { cx + 90, top - 30 }, tp::settings().performanceMode, menu_selector(TrajPathPopup::onTogglePerf));
+        makeToggle(menu, { cx + 90, top - 30 }, tp::settings().performanceMode, menu_selector(TrajPathPanel::onTogglePerf));
 
         auto info = CCLabelBMFont::create(
-            "Hijau = jalur kalau TAHAN jump\nMerah = jalur kalau LEPAS jump\nAtur panjang/interval di Mod Settings.",
+            "Hijau = jalur TAHAN jump, dot hijau di ujung = AMAN\nMerah = jalur LEPAS jump, dot merah = BAHAYA/mati\nAtur panjang & interval di Mod Settings.",
             "chatFont.fnt"
         );
-        info->setScale(0.42f);
-        info->setPosition({ cx, top - 75 });
+        info->setScale(0.38f);
+        info->setPosition({ cx, top - 80 });
         info->setAlignment(kCCTextAlignmentCenter);
         layer->addChild(info);
 
@@ -136,23 +173,22 @@ protected:
         auto layer = CCNode::create();
         auto menu = CCMenu::create();
 
-        auto size = m_mainLayer->getContentSize();
-        float cx = size.width / 2;
-        float top = size.height - 100;
+        float cx = kWidth / 2;
+        float top = kHeight - 90;
 
         auto label1 = CCLabelBMFont::create("Pathfinder (Auto Assist)", "chatFont.fnt");
         label1->setPosition({ cx - 70, top });
-        label1->setScale(0.55f);
+        label1->setScale(0.5f);
         label1->setAnchorPoint({ 0, 0.5f });
         layer->addChild(label1);
-        makeToggle(menu, { cx + 90, top }, tp::settings().pathfinderEnabled, menu_selector(TrajPathPopup::onTogglePathfinder));
+        makeToggle(menu, { cx + 90, top }, tp::settings().pathfinderEnabled, menu_selector(TrajPathPanel::onTogglePathfinder));
 
         auto warn = CCLabelBMFont::create(
             "Eksperimental: simulasi lookahead pendek,\nbukan solver penuh. Bagus buat timing\nlonggar, belum tentu tembus level susah.",
             "chatFont.fnt"
         );
-        warn->setScale(0.42f);
-        warn->setPosition({ cx, top - 60 });
+        warn->setScale(0.38f);
+        warn->setPosition({ cx, top - 55 });
         warn->setAlignment(kCCTextAlignmentCenter);
         layer->addChild(warn);
 
@@ -170,31 +206,30 @@ protected:
         auto layer = CCNode::create();
         auto menu = CCMenu::create();
 
-        auto size = m_mainLayer->getContentSize();
-        float cx = size.width / 2;
-        float top = size.height - 95;
+        float cx = kWidth / 2;
+        float top = kHeight - 85;
 
         m_status = CCLabelBMFont::create(statusText().c_str(), "chatFont.fnt");
-        m_status->setScale(0.5f);
+        m_status->setScale(0.45f);
         m_status->setPosition({ cx, top });
         layer->addChild(m_status);
 
         auto recordLabel = ButtonSprite::create("Record");
-        recordLabel->setScale(0.7f);
-        auto recordBtn = CCMenuItemSpriteExtra::create(recordLabel, this, menu_selector(TrajPathPopup::onRecord));
-        recordBtn->setPosition({ cx - 90, top - 35 });
+        recordLabel->setScale(0.65f);
+        auto recordBtn = CCMenuItemSpriteExtra::create(recordLabel, this, menu_selector(TrajPathPanel::onRecord));
+        recordBtn->setPosition({ cx - 85, top - 35 });
         menu->addChild(recordBtn);
 
         auto playLabel = ButtonSprite::create("Play");
-        playLabel->setScale(0.7f);
-        auto playBtn = CCMenuItemSpriteExtra::create(playLabel, this, menu_selector(TrajPathPopup::onPlay));
-        playBtn->setPosition({ cx - 30, top - 35 });
+        playLabel->setScale(0.65f);
+        auto playBtn = CCMenuItemSpriteExtra::create(playLabel, this, menu_selector(TrajPathPanel::onPlay));
+        playBtn->setPosition({ cx - 25, top - 35 });
         menu->addChild(playBtn);
 
         auto stopLabel = ButtonSprite::create("Stop", "goldFont.fnt", "GJ_button_06.png");
-        stopLabel->setScale(0.7f);
-        auto stopBtn = CCMenuItemSpriteExtra::create(stopLabel, this, menu_selector(TrajPathPopup::onStop));
-        stopBtn->setPosition({ cx + 30, top - 35 });
+        stopLabel->setScale(0.65f);
+        auto stopBtn = CCMenuItemSpriteExtra::create(stopLabel, this, menu_selector(TrajPathPanel::onStop));
+        stopBtn->setPosition({ cx + 35, top - 35 });
         menu->addChild(stopBtn);
 
         m_nameInput = TextInput::create(140.f, "nama macro");
@@ -202,15 +237,15 @@ protected:
         layer->addChild(m_nameInput);
 
         auto saveLabel = ButtonSprite::create("Save");
-        saveLabel->setScale(0.6f);
-        auto saveBtn = CCMenuItemSpriteExtra::create(saveLabel, this, menu_selector(TrajPathPopup::onSave));
-        saveBtn->setPosition({ cx - 50, top - 100 });
+        saveLabel->setScale(0.55f);
+        auto saveBtn = CCMenuItemSpriteExtra::create(saveLabel, this, menu_selector(TrajPathPanel::onSave));
+        saveBtn->setPosition({ cx - 45, top - 100 });
         menu->addChild(saveBtn);
 
         auto loadLabel = ButtonSprite::create("Load");
-        loadLabel->setScale(0.6f);
-        auto loadBtn = CCMenuItemSpriteExtra::create(loadLabel, this, menu_selector(TrajPathPopup::onLoad));
-        loadBtn->setPosition({ cx + 50, top - 100 });
+        loadLabel->setScale(0.55f);
+        auto loadBtn = CCMenuItemSpriteExtra::create(loadLabel, this, menu_selector(TrajPathPanel::onLoad));
+        loadBtn->setPosition({ cx + 45, top - 100 });
         menu->addChild(loadBtn);
 
         layer->addChild(menu);
@@ -229,20 +264,9 @@ protected:
         if (m_status) m_status->setString(statusText().c_str());
     }
 
-    void onRecord(CCObject*) {
-        tp::macro::startRecording();
-        refreshStatus();
-    }
-
-    void onPlay(CCObject*) {
-        tp::macro::startPlaying();
-        refreshStatus();
-    }
-
-    void onStop(CCObject*) {
-        tp::macro::stop();
-        refreshStatus();
-    }
+    void onRecord(CCObject*) { tp::macro::startRecording(); refreshStatus(); }
+    void onPlay(CCObject*) { tp::macro::startPlaying(); refreshStatus(); }
+    void onStop(CCObject*) { tp::macro::stop(); refreshStatus(); }
 
     void onSave(CCObject*) {
         auto name = m_nameInput ? m_nameInput->getString() : "";
@@ -265,11 +289,11 @@ protected:
     }
 
 public:
-    void onClose(CCObject* sender) override;
+    void closeAndDestroy();
 
-    static TrajPathPopup* create() {
-        auto ret = new TrajPathPopup();
-        if (ret->initAnchored(360.f, 280.f)) {
+    static TrajPathPanel* create() {
+        auto ret = new TrajPathPanel();
+        if (ret->init()) {
             ret->autorelease();
             return ret;
         }
@@ -279,28 +303,30 @@ public:
 };
 
 namespace tp {
-    static TrajPathPopup* s_popup = nullptr;
+    static TrajPathPanel* s_panel = nullptr;
 
     bool isPanelOpen() {
-        return s_popup != nullptr;
+        return s_panel != nullptr;
     }
 
     void togglePanel() {
-        if (s_popup) {
-            s_popup->removeFromParent();
-            s_popup = nullptr;
+        if (s_panel) {
+            s_panel->closeAndDestroy();
             return;
         }
-        s_popup = TrajPathPopup::create();
-        if (s_popup) s_popup->show();
+        s_panel = TrajPathPanel::create();
+        if (s_panel) {
+            auto scene = CCDirector::sharedDirector()->getRunningScene();
+            if (scene) scene->addChild(s_panel, 1000);
+        }
     }
 
-    static void clearPopupPointer() {
-        s_popup = nullptr;
+    static void clearPanelPointer() {
+        s_panel = nullptr;
     }
 }
 
-void TrajPathPopup::onClose(CCObject* sender) {
-    geode::Popup<>::onClose(sender);
-    tp::clearPopupPointer();
+void TrajPathPanel::closeAndDestroy() {
+    this->removeFromParent();
+    tp::clearPanelPointer();
 }
