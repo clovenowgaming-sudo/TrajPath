@@ -9,27 +9,21 @@ using namespace geode::prelude;
 
 // ---------------------------------------------------------------------------
 // Kenapa trajectory versi "klasik" (eclipse, XDBot, uvBot...) lag di hp low-end:
-//   - Simulasi sampai ~100 step fisika PER ghost, PER frame nyata, buat KEDUA
-//     ghost (tahan jump & lepas jump) -> sampai 200 collision check tiap 1
-//     frame render.
-//   - Dihitung ulang tiap frame walau posisi pemain belum berubah banyak.
-//   - 1 drawSegment() per step simulasi.
+// lihat komentar lama di bawah -- intinya: throttle + simulasi lebih pendek +
+// gak gambar overlay hitbox per step.
 //
-// Apa yang beda di versi ini biar tetap 60fps di hp low-end:
-//   1. Throttling: cuma dihitung ulang tiap `trajectoryInterval` frame nyata
-//      (default 3, dipaksa >=4 di Performance Mode).
-//   2. Panjang simulasi default 40 step (dipaksa maks 25 di Performance
-//      Mode), bukan 100.
-//   3. Nggak gambar overlay hitbox/oriented-box per step, cuma garis jalur +
-//      1 titik di ujung.
-//   4. Ghost dibuat sekali, dipakai ulang terus (nggak dialokasi ulang).
-//
-// PREDIKSI "JUMP POSSIBLE / BAHAYA":
-//   Tiap ghost dicek apakah SELAMAT sampai akhir window simulasi, atau mati
-//   duluan (kena spike/hazard). Ditandai lewat titik di ujung garis:
-//     - hijau = selamat sepanjang window simulasi
-//     - merah = diprediksi mati sebelum window itu selesai
-//   (Sengaja TANPA label teks di layar -- cukup warna dot aja.)
+// PENTING -- FIX CRASH SAAT PAUSE:
+//   Ghost PlayerObject & CCDrawNode dulu dibuat SEKALI terus nempel terus
+//   selama level (disimpan di m_fields milik GJBaseGameLayer). Ternyata itu
+//   bikin crash pas tombol pause dipencet (PlayLayer::pauseGame crash di
+//   kode game sendiri, konsisten di alamat yang sama, bahkan setelah semua
+//   mod lain yang dicurigai di-disable) -- paling masuk akal: pauseGame
+//   nge-iterate/nyentuh children m_objectLayer dan ghost player "asing" yang
+//   nempel permanen di situ bikin dia nyasar.
+//   Fix: ghost & node sekarang disimpan sebagai STATIC (bukan per-instance
+//   m_fields) supaya bisa dibersihin dari hook PlayLayer::pauseGame (lihat
+//   Macro.cpp) SEBELUM pauseGame asli jalan. Abis itu dibikin ulang lagi
+//   secara lazy pas trajectory jalan lagi.
 // ---------------------------------------------------------------------------
 
 namespace tp::trajectory {
@@ -38,6 +32,18 @@ namespace tp::trajectory {
 
     bool lastHoldSurvives = true;
     bool lastReleaseSurvives = true;
+
+    static PlayerObject* s_ghosts[2] = { nullptr, nullptr };
+    static CCDrawNode* s_node = nullptr;
+
+    // Dipanggil dari hook PlayLayer::pauseGame (Macro.cpp) SEBELUM pauseGame
+    // asli dipanggil, biar ghost gak lagi jadi child yang nyangkut pas game
+    // ngelakuin apapun itu yang bikin crash saat pause.
+    void cleanup() {
+        if (s_ghosts[0]) { s_ghosts[0]->removeFromParent(); s_ghosts[0] = nullptr; }
+        if (s_ghosts[1]) { s_ghosts[1]->removeFromParent(); s_ghosts[1] = nullptr; }
+        if (s_node) { s_node->removeFromParent(); s_node = nullptr; }
+    }
 
     // Returns true kalau ghost selamat sepanjang window simulasi.
     static bool simulateGhost(GJBaseGameLayer* gjbgl, PlayerObject* ghost, CCDrawNode* node, bool holdJump) {
@@ -100,8 +106,6 @@ namespace tp::trajectory {
 
 class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
     struct Fields {
-        PlayerObject* ghosts[2] = { nullptr, nullptr };
-        CCDrawNode* node = nullptr;
         int frameCounter = 0;
     };
 
@@ -121,6 +125,9 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
     void update(float dt) {
         GJBaseGameLayer::update(dt);
 
+        // Cuma jalan di gameplay beneran (PlayLayer), JANGAN di Level Editor.
+        if (!PlayLayer::get()) return;
+
         static int resyncCounter = 0;
         if (++resyncCounter >= 30) {
             resyncCounter = 0;
@@ -129,36 +136,36 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
 
         auto& s = tp::settings();
         if (!s.trajectoryEnabled) {
-            if (m_fields->node) m_fields->node->setVisible(false);
+            if (tp::trajectory::s_node) tp::trajectory::s_node->setVisible(false);
             return;
         }
 
-        if (!m_fields->ghosts[0] || !m_fields->ghosts[1] || !m_fields->node) {
-            m_fields->ghosts[0] = PlayerObject::create(1, 1, this, this, true);
-            m_fields->ghosts[1] = PlayerObject::create(1, 1, this, this, true);
-            m_fields->node = CCDrawNode::create();
+        if (!tp::trajectory::s_ghosts[0] || !tp::trajectory::s_ghosts[1] || !tp::trajectory::s_node) {
+            tp::trajectory::s_ghosts[0] = PlayerObject::create(1, 1, this, this, true);
+            tp::trajectory::s_ghosts[1] = PlayerObject::create(1, 1, this, this, true);
+            tp::trajectory::s_node = CCDrawNode::create();
 
-            m_fields->ghosts[0]->setVisible(false);
-            m_fields->ghosts[1]->setVisible(false);
-            m_fields->node->setVisible(true);
+            tp::trajectory::s_ghosts[0]->setVisible(false);
+            tp::trajectory::s_ghosts[1]->setVisible(false);
+            tp::trajectory::s_node->setVisible(true);
 
             ccBlendFunc blend;
             blend.src = GL_SRC_ALPHA;
             blend.dst = GL_ONE_MINUS_SRC_ALPHA;
-            m_fields->node->setBlendFunc(blend);
+            tp::trajectory::s_node->setBlendFunc(blend);
 
-            this->m_objectLayer->addChild(m_fields->ghosts[0]);
-            this->m_objectLayer->addChild(m_fields->ghosts[1]);
-            this->addChild(m_fields->node, 1000);
+            this->m_objectLayer->addChild(tp::trajectory::s_ghosts[0]);
+            this->m_objectLayer->addChild(tp::trajectory::s_ghosts[1]);
+            this->addChild(tp::trajectory::s_node, 1000);
         }
 
-        m_fields->node->setVisible(true);
+        tp::trajectory::s_node->setVisible(true);
 
         m_fields->frameCounter++;
         if (m_fields->frameCounter < s.trajectoryInterval) return;
         m_fields->frameCounter = 0;
 
-        m_fields->node->clear();
+        tp::trajectory::s_node->clear();
 
 #define TP_COPY_PLAYER(a, b) do { \
             (a)->copyAttributes((b)); \
@@ -168,21 +175,20 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
         } while (0)
 
         if (this->m_player1) {
-            TP_COPY_PLAYER(m_fields->ghosts[0], this->m_player1);
-            TP_COPY_PLAYER(m_fields->ghosts[1], this->m_player1);
-            tp::trajectory::run(this, m_fields->ghosts, m_fields->node);
+            TP_COPY_PLAYER(tp::trajectory::s_ghosts[0], this->m_player1);
+            TP_COPY_PLAYER(tp::trajectory::s_ghosts[1], this->m_player1);
+            tp::trajectory::run(this, tp::trajectory::s_ghosts, tp::trajectory::s_node);
         }
 
         if (this->m_player2 && this->m_gameState.m_isDualMode) {
-            TP_COPY_PLAYER(m_fields->ghosts[0], this->m_player2);
-            TP_COPY_PLAYER(m_fields->ghosts[1], this->m_player2);
-            tp::trajectory::run(this, m_fields->ghosts, m_fields->node);
+            TP_COPY_PLAYER(tp::trajectory::s_ghosts[0], this->m_player2);
+            TP_COPY_PLAYER(tp::trajectory::s_ghosts[1], this->m_player2);
+            tp::trajectory::run(this, tp::trajectory::s_ghosts, tp::trajectory::s_node);
         }
 #undef TP_COPY_PLAYER
     }
 };
 
-// NOTE: hook PlayLayer::destroyPlayer ada di Macro.cpp -- dia perlu lihat
-// tiap kematian asli (buat fix bug death-not-recorded), jadi sekalian handle
-// short-circuit kematian ghost palsu pas simulasi trajectory/pathfinder lewat
-// tp::trajectory::simulating / tp::trajectory::simulationEnded.
+// NOTE: hook PlayLayer::destroyPlayer DAN PlayLayer::pauseGame ada di
+// Macro.cpp -- biar semua perubahan state seputar play/pause/mati kekumpul
+// di satu tempat, gak kecer-cer di banyak file.

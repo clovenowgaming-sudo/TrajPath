@@ -32,6 +32,15 @@ using namespace geode::prelude;
 namespace tp::pathfinder {
     bool enabled = false;
 
+    static PlayerObject* s_scratchGhost = nullptr;
+
+    // Dipanggil dari hook PlayLayer::pauseGame (Macro.cpp), sama alasannya
+    // kayak tp::trajectory::cleanup() -- ghost yang nempel permanen di
+    // m_objectLayer kecurigaan kuat jadi penyebab crash pas pause dipencet.
+    void cleanup() {
+        if (s_scratchGhost) { s_scratchGhost->removeFromParent(); s_scratchGhost = nullptr; }
+    }
+
     // Simulate `steps` frames ahead starting from a copy of the real player,
     // holding `holdJump` the whole time. Returns true if the ghost survives.
     static bool survives(GJBaseGameLayer* gjbgl, PlayerObject* ghost, bool holdJump, int steps) {
@@ -92,28 +101,24 @@ namespace tp::pathfinder {
 }
 
 class $modify(TPPathfinderGJBGL, GJBaseGameLayer) {
-    struct Fields {
-        PlayerObject* scratchGhost = nullptr;
-        bool heldLastFrame = false;
-    };
-
     void update(float dt) {
         GJBaseGameLayer::update(dt);
 
-        auto& s = tp::settings();
-        // Jangan jalan di Level Editor, cuma di gameplay beneran.
+        // Sama kayak Trajectory.cpp: jangan jalan di Level Editor, cuma di
+        // gameplay beneran.
         if (!PlayLayer::get()) return;
 
+        auto& s = tp::settings();
         if (!s.pathfinderEnabled || !this->m_player1) return;
 
-        if (!m_fields->scratchGhost) {
-            m_fields->scratchGhost = PlayerObject::create(1, 1, this, this, true);
-            m_fields->scratchGhost->setVisible(false);
-            this->m_objectLayer->addChild(m_fields->scratchGhost);
+        if (!tp::pathfinder::s_scratchGhost) {
+            tp::pathfinder::s_scratchGhost = PlayerObject::create(1, 1, this, this, true);
+            tp::pathfinder::s_scratchGhost->setVisible(false);
+            this->m_objectLayer->addChild(tp::pathfinder::s_scratchGhost);
         }
 
         bool held = this->m_player1->m_holdingButtons[static_cast<int>(PlayerButton::Jump)];
-        bool toggle = tp::pathfinder::shouldToggle(this, this->m_player1, m_fields->scratchGhost, held);
+        bool toggle = tp::pathfinder::shouldToggle(this, this->m_player1, tp::pathfinder::s_scratchGhost, held);
 
         if (toggle) {
             this->handleButton(!held, (int)PlayerButton::Jump, true);

@@ -215,6 +215,19 @@ class $modify(TPMacroGJBGL, GJBaseGameLayer) {
 };
 
 class $modify(TPMacroPlayLayer, PlayLayer) {
+    // FIX CRASH SAAT PENCET PAUSE: ghost PlayerObject dari Trajectory &
+    // Pathfinder yang nempel permanen di m_objectLayer kecurigaan kuat jadi
+    // pemicu crash di PlayLayer::pauseGame bawaan game (konsisten di alamat
+    // yang sama, bahkan setelah mod lain yang dicurigai di-disable semua).
+    // Jadi: buang ghost-nya SEBELUM pauseGame asli jalan, biar gak ada objek
+    // "asing" yang ketata/ke-iterate pas game masuk mode pause. Nanti
+    // dibikin ulang otomatis (lazy) begitu trajectory/pathfinder jalan lagi.
+    void pauseGame(bool pause) {
+        tp::trajectory::cleanup();
+        tp::pathfinder::cleanup();
+        PlayLayer::pauseGame(pause);
+    }
+
     void destroyPlayer(PlayerObject* p0, GameObject* p1) {
         // Ghost deaths from Trajectory / Pathfinder simulation never reach
         // the real game — just flag the simulation loop to stop.

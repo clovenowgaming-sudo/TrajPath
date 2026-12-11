@@ -73,6 +73,15 @@ namespace trajectory {
     // "AMAN / BAHAYA" status display.
     extern bool lastHoldSurvives;
     extern bool lastReleaseSurvives;
+
+    // Buang ghost PlayerObject + CCDrawNode dari scene (dipanggil sebelum
+    // PlayLayer::pauseGame asli jalan -- lihat Macro.cpp). Lazy-recreated
+    // lagi di update() berikutnya.
+    void cleanup();
+}
+
+namespace pathfinder {
+    void cleanup();
 }
 
 }
