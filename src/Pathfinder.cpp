@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/PlayLayer.hpp>
 
 #include "Globals.hpp"
 
@@ -100,6 +101,9 @@ class $modify(TPPathfinderGJBGL, GJBaseGameLayer) {
         GJBaseGameLayer::update(dt);
 
         auto& s = tp::settings();
+        // Jangan jalan di Level Editor, cuma di gameplay beneran.
+        if (!PlayLayer::get()) return;
+
         if (!s.pathfinderEnabled || !this->m_player1) return;
 
         if (!m_fields->scratchGhost) {
