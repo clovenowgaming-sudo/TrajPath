@@ -5,16 +5,11 @@
 
 using namespace geode::prelude;
 
+// NOTE: Mod::getSettingV3() tidak ada di snapshot Geode 6.1.0 ini, jadi
+// nggak ada listener real-time buat perubahan setting. Nggak masalah --
+// Trajectory.cpp sudah punya "safety-net resync" yang baca ulang
+// tp::settings().reload() tiap ~0.5 detik (30 frame) selama di dalam level,
+// jadi perubahan di Mod Settings / panel tetap kepakai, cuma delay dikit.
 $on_mod(Loaded) {
     tp::settings().reload();
-
-    for (auto key : {
-        "trajectory-enabled", "trajectory-performance-mode",
-        "trajectory-length", "trajectory-update-interval",
-        "pathfinder-enabled", "pathfinder-lookahead"
-    }) {
-        geode::Mod::get()->getSettingV3(key)->addValueChangedCallback(
-            [](geode::SettingV3*) { tp::settings().reload(); }
-        );
-    }
 }

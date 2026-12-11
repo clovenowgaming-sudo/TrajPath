@@ -8,35 +8,28 @@
 using namespace geode::prelude;
 
 // ---------------------------------------------------------------------------
-// Why the "classic" trajectory implementations (eclipse, XDBot, uvBot...) lag
-// on weak phones:
-//   - They simulate up to ~100 physics steps PER ghost, PER real frame, for
-//     BOTH the "jump held" and "jump released" ghost -> up to 200 full
-//     collision checks every single real frame.
-//   - They recompute this every real frame even if the player hasn't moved
-//     enough for the drawing to visibly change.
-//   - They issue one drawSegment() draw call per simulated step.
+// Kenapa trajectory versi "klasik" (eclipse, XDBot, uvBot...) lag di hp low-end:
+//   - Simulasi sampai ~100 step fisika PER ghost, PER frame nyata, buat KEDUA
+//     ghost (tahan jump & lepas jump) -> sampai 200 collision check tiap 1
+//     frame render.
+//   - Dihitung ulang tiap frame walau posisi pemain belum berubah banyak.
+//   - 1 drawSegment() per step simulasi.
 //
-// What this version does differently to stay at 60fps on low-end devices:
-//   1. Throttling: only recomputed every `trajectoryInterval` real frames
-//      (default 3, forced to >=4 in Performance Mode). The old trajectory
-//      line just stays on screen in between -- invisible to the eye at
-//      60fps, basically free performance.
-//   2. Shorter simulation length by default (40 steps, capped at 25 in
-//      Performance Mode) instead of 100.
-//   3. No oriented-box / hitbox polygon overlay drawn per step (that was
-//      2 extra drawPolygon calls per step in the old implementations) --
-//      only the path line itself.
-//   4. Ghosts are created once and reused (same as before) rather than
-//      reallocated.
+// Apa yang beda di versi ini biar tetap 60fps di hp low-end:
+//   1. Throttling: cuma dihitung ulang tiap `trajectoryInterval` frame nyata
+//      (default 3, dipaksa >=4 di Performance Mode).
+//   2. Panjang simulasi default 40 step (dipaksa maks 25 di Performance
+//      Mode), bukan 100.
+//   3. Nggak gambar overlay hitbox/oriented-box per step, cuma garis jalur +
+//      1 titik di ujung.
+//   4. Ghost dibuat sekali, dipakai ulang terus (nggak dialokasi ulang).
 //
 // PREDIKSI "JUMP POSSIBLE / BAHAYA":
-//   Tiap ghost dicek apakah dia SELAMAT sampai akhir window simulasi, atau
-//   mati duluan (kena spike/hazard) sebelum itu. Hasilnya ditandai dengan:
-//     - titik di ujung garis: hijau = selamat, merah = diprediksi mati
-//     - label teks di atas layar: "TAHAN: aman/bahaya" & "LEPAS: aman/bahaya"
-//   Ini prediksi jangka pendek (sepanjang trajectory-length step), bukan
-//   jaminan buat seluruh sisa level.
+//   Tiap ghost dicek apakah SELAMAT sampai akhir window simulasi, atau mati
+//   duluan (kena spike/hazard). Ditandai lewat titik di ujung garis:
+//     - hijau = selamat sepanjang window simulasi
+//     - merah = diprediksi mati sebelum window itu selesai
+//   (Sengaja TANPA label teks di layar -- cukup warna dot aja.)
 // ---------------------------------------------------------------------------
 
 namespace tp::trajectory {
@@ -46,7 +39,7 @@ namespace tp::trajectory {
     bool lastHoldSurvives = true;
     bool lastReleaseSurvives = true;
 
-    // Returns true if the ghost survived the whole simulation window.
+    // Returns true kalau ghost selamat sepanjang window simulasi.
     static bool simulateGhost(GJBaseGameLayer* gjbgl, PlayerObject* ghost, CCDrawNode* node, bool holdJump) {
         float delta = 1.f / 4.f;
         int steps = tp::settings().trajectoryLength;
@@ -87,8 +80,8 @@ namespace tp::trajectory {
             node->drawSegment(previous, current, 2.4f, ccc4FFromccc3B(lineColor));
         }
 
-        // Dot at the end of the predicted path: green = safe this far,
-        // red = this branch is predicted to die within the window.
+        // Titik di ujung jalur: hijau = aman sejauh ini, merah = diprediksi
+        // mati di cabang ini dalam window simulasi.
         node->drawDot(
             lastPos, 4.2f,
             survived ? ccc4FFromccc3B({ 120, 255, 170 }) : ccc4FFromccc3B({ 255, 60, 60 })
@@ -109,7 +102,6 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
     struct Fields {
         PlayerObject* ghosts[2] = { nullptr, nullptr };
         CCDrawNode* node = nullptr;
-        CCLabelBMFont* statusLabel = nullptr;
         int frameCounter = 0;
     };
 
@@ -129,9 +121,6 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
     void update(float dt) {
         GJBaseGameLayer::update(dt);
 
-        // Safety-net resync: re-read settings every ~0.5s regardless of
-        // whether the value-changed callback in main.cpp fired (keeps the
-        // mod working even if that Geode API changes between versions).
         static int resyncCounter = 0;
         if (++resyncCounter >= 30) {
             resyncCounter = 0;
@@ -141,7 +130,6 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
         auto& s = tp::settings();
         if (!s.trajectoryEnabled) {
             if (m_fields->node) m_fields->node->setVisible(false);
-            if (m_fields->statusLabel) m_fields->statusLabel->setVisible(false);
             return;
         }
 
@@ -161,25 +149,11 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
 
             this->m_objectLayer->addChild(m_fields->ghosts[0]);
             this->m_objectLayer->addChild(m_fields->ghosts[1]);
-            // Drawn directly on the game layer itself (not relying on
-            // m_debugDrawNode, which isn't confirmed to exist on this
-            // binding snapshot) at a high z-order so it renders on top of
-            // gameplay objects.
             this->addChild(m_fields->node, 1000);
-
-            auto winSize = CCDirector::sharedDirector()->getWinSize();
-            m_fields->statusLabel = CCLabelBMFont::create("", "chatFont.fnt");
-            m_fields->statusLabel->setScale(0.55f);
-            m_fields->statusLabel->setAnchorPoint({ 0.5f, 1.f });
-            m_fields->statusLabel->setPosition({ winSize.width / 2.f, winSize.height - 8.f });
-            m_fields->statusLabel->setZOrder(1001);
-            this->addChild(m_fields->statusLabel, 1001);
         }
 
         m_fields->node->setVisible(true);
-        if (m_fields->statusLabel) m_fields->statusLabel->setVisible(true);
 
-        // --- throttle: only resimulate every N real frames ---
         m_fields->frameCounter++;
         if (m_fields->frameCounter < s.trajectoryInterval) return;
         m_fields->frameCounter = 0;
@@ -205,21 +179,10 @@ class $modify(TPTrajectoryGJBGL, GJBaseGameLayer) {
             tp::trajectory::run(this, m_fields->ghosts, m_fields->node);
         }
 #undef TP_COPY_PLAYER
-
-        if (m_fields->statusLabel) {
-            std::string text = fmt::format(
-                "TAHAN: {}   |   LEPAS: {}",
-                tp::trajectory::lastHoldSurvives ? "aman" : "BAHAYA",
-                tp::trajectory::lastReleaseSurvives ? "aman" : "BAHAYA"
-            );
-            m_fields->statusLabel->setString(text.c_str());
-        }
     }
 };
 
-// NOTE: the actual PlayLayer::destroyPlayer hook lives in Macro.cpp -- it
-// needs to see every real death anyway (to fix the death-not-recorded bug),
-// so it also handles short-circuiting fake ghost deaths during trajectory /
-// pathfinder simulation via tp::trajectory::simulating /
-// tp::trajectory::simulationEnded. Keeping it in one place avoids two
-// separate hooks racing on the same method.
+// NOTE: hook PlayLayer::destroyPlayer ada di Macro.cpp -- dia perlu lihat
+// tiap kematian asli (buat fix bug death-not-recorded), jadi sekalian handle
+// short-circuit kematian ghost palsu pas simulasi trajectory/pathfinder lewat
+// tp::trajectory::simulating / tp::trajectory::simulationEnded.

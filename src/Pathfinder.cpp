@@ -108,7 +108,7 @@ class $modify(TPPathfinderGJBGL, GJBaseGameLayer) {
             this->m_objectLayer->addChild(m_fields->scratchGhost);
         }
 
-        bool held = this->m_player1->m_holdingButtons[PlayerButton::Jump];
+        bool held = this->m_player1->m_holdingButtons[static_cast<int>(PlayerButton::Jump)];
         bool toggle = tp::pathfinder::shouldToggle(this, this->m_player1, m_fields->scratchGhost, held);
 
         if (toggle) {
